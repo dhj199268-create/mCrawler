@@ -23,6 +23,12 @@
 # Sorting method, the specific enumeration value is in media_platform/xhs/field.py
 SORT_TYPE = "popularity_descending"
 
+# Search note type: 0=all, 1=video only, 2=image only
+XHS_SEARCH_NOTE_TYPE = 2
+
+# Whether to download only images (not videos) when media crawling is enabled
+XHS_ONLY_DOWNLOAD_IMAGES = True
+
 # Specify the note URL list, which must carry the xsec_token parameter
 XHS_SPECIFIED_NOTE_URL_LIST = [
     "https://www.xiaohongshu.com/explore/64b95d01000000000c034587?xsec_token=AB0EFqJvINCkj6xOCKCQgfNNh8GdnBC_6XecG4QOddo3Q=&xsec_source=pc_cfeed"

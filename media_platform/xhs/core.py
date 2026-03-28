@@ -43,7 +43,7 @@ from var import crawler_type_var, source_keyword_var
 
 from .client import XiaoHongShuClient
 from .exception import DataFetchError, NoteNotFoundError
-from .field import SearchSortType
+from .field import SearchSortType, SearchNoteType
 from .help import parse_note_info_from_note_url, parse_creator_info_from_url, get_search_id
 from .login import XiaoHongShuLogin
 
@@ -149,6 +149,7 @@ class XiaoHongShuCrawler(AbstractCrawler):
                         search_id=search_id,
                         page=page,
                         sort=(SearchSortType(config.SORT_TYPE) if config.SORT_TYPE != "" else SearchSortType.GENERAL),
+                        note_type=SearchNoteType(config.XHS_SEARCH_NOTE_TYPE) if hasattr(config, "XHS_SEARCH_NOTE_TYPE") else SearchNoteType.IMAGE,
                     )
                     utils.logger.info(f"[XiaoHongShuCrawler.search] Search notes response: {notes_res}")
                     if not notes_res or not notes_res.get("has_more", False):
@@ -163,8 +164,11 @@ class XiaoHongShuCrawler(AbstractCrawler):
                             semaphore=semaphore,
                         ) for post_item in notes_res.get("items", {}) if post_item.get("model_type") not in ("rec_query", "hot_query")
                     ]
-                    note_details = await asyncio.gather(*task_list)
+                    note_details = await asyncio.gather(*task_list, return_exceptions=True)
                     for note_detail in note_details:
+                        if isinstance(note_detail, Exception):
+                            utils.logger.warning(f"[XiaoHongShuCrawler.search] Task failed with exception: {note_detail}")
+                            continue
                         if note_detail:
                             await xhs_store.update_xhs_note(note_detail)
                             await self.get_notice_media(note_detail)
@@ -233,8 +237,11 @@ class XiaoHongShuCrawler(AbstractCrawler):
             ) for post_item in note_list
         ]
 
-        note_details = await asyncio.gather(*task_list)
+        note_details = await asyncio.gather(*task_list, return_exceptions=True)
         for note_detail in note_details:
+            if isinstance(note_detail, Exception):
+                utils.logger.warning(f"[fetch_creator_notes_detail] Task failed with exception: {note_detail}")
+                continue
             if note_detail:
                 await xhs_store.update_xhs_note(note_detail)
                 await self.get_notice_media(note_detail)
@@ -258,8 +265,11 @@ class XiaoHongShuCrawler(AbstractCrawler):
 
         need_get_comment_note_ids = []
         xsec_tokens = []
-        note_details = await asyncio.gather(*get_note_detail_task_list)
+        note_details = await asyncio.gather(*get_note_detail_task_list, return_exceptions=True)
         for note_detail in note_details:
+            if isinstance(note_detail, Exception):
+                utils.logger.warning(f"[get_specified_notes] Task failed with exception: {note_detail}")
+                continue
             if note_detail:
                 need_get_comment_note_ids.append(note_detail.get("note_id", ""))
                 xsec_tokens.append(note_detail.get("xsec_token", ""))
@@ -298,7 +308,8 @@ class XiaoHongShuCrawler(AbstractCrawler):
                     note_detail = await self.xhs_client.get_note_by_id_from_html(note_id, xsec_source, xsec_token,
                                                                                  enable_cookie=True)
                     if not note_detail:
-                        raise Exception(f"[get_note_detail_async_task] Failed to get note detail, Id: {note_id}")
+                        utils.logger.warning(f"[get_note_detail_async_task] Failed to get note detail, Id: {note_id}, skipping...")
+                        return None
 
                 note_detail.update({"xsec_token": xsec_token, "xsec_source": xsec_source})
 
@@ -333,7 +344,7 @@ class XiaoHongShuCrawler(AbstractCrawler):
                 name=note_id,
             )
             task_list.append(task)
-        await asyncio.gather(*task_list)
+        await asyncio.gather(*task_list, return_exceptions=True)
 
     async def get_comments(self, note_id: str, xsec_token: str, semaphore: asyncio.Semaphore):
         """Get note comments with keyword filtering and quantity limitation"""
@@ -457,7 +468,11 @@ class XiaoHongShuCrawler(AbstractCrawler):
             utils.logger.info(f"[XiaoHongShuCrawler.get_notice_media] Crawling image mode is not enabled")
             return
         await self.get_note_images(note_detail)
-        await self.get_notice_video(note_detail)
+        # Only download videos if not configured to only download images
+        if not hasattr(config, "XHS_ONLY_DOWNLOAD_IMAGES") or not config.XHS_ONLY_DOWNLOAD_IMAGES:
+            await self.get_notice_video(note_detail)
+        else:
+            utils.logger.info(f"[XiaoHongShuCrawler.get_notice_media] Skipping video download (XHS_ONLY_DOWNLOAD_IMAGES is enabled)")
 
     async def get_note_images(self, note_item: Dict):
         """Get note images. Please use get_notice_media
